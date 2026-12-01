@@ -4,24 +4,25 @@
 [![rank](https://make.fun/badge/best-survival-game-20261130-2200/zevabagus-spec/best-survival-game-20261130-2200/rank.svg)](https://make.fun/bounty/best-survival-game-20261130-2200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-survival-game-20261130-2200)
 [![reward](https://make.fun/badge/best-survival-game-20261130-2200/zevabagus-spec/best-survival-game-20261130-2200/reward.svg)](https://make.fun/bounty/best-survival-game-20261130-2200?utm_source=github&utm_medium=readme&utm_campaign=best-survival-game-20261130-2200)
 
-ASHENVALE — Keeper of the Last Hearth. A complete survival game that runs entirely in the browser from static files. You are Wren, the last warden of a pine vale gone cold: gather pinewood, flintstone, emberberries and mushrooms by day, raise a campfire before dusk, and keep the ember wolves at bay until dawn. Hunger drains, cold bites at night, rain soaks the fire's light — and every craft trades one resource for an answer to a danger. Survive five nights to see the dawn of the sixth day.
+ASHENVALE — Keeper of the Last Hearth. A complete survival game that runs entirely in the browser from static files. You keep the last hearth of a pine vale that has gone cold and hungry: gather pinewood, flint, emberberries, chanterelles and meat by day, build before dusk, and hold the firelight through the night. Four meters decide whether you live — health, hunger, warmth, stamina — and three different beasts test them: ember wolves that hunt in packs and will not cross firelight, ash boars that graze by day and charge when crowded, and hollow wraiths that drift in from the third night and fear only the light. Survive five dawns to win.
 
 ## How it plays
 
-- **Gather** — hold E beside a pine, a flintstone, a berry bush or a mushroom patch. Nodes regrow over time.
-- **Build** — press C and craft: a campfire (light, warmth, wolves keep away), a torch (light you carry), a palisade (a wall wolves must chew through), or berry stew (cooked by the fire; fills hunger and mends health).
-- **Survive** — eat berries from the pack (press 1), but raw mushrooms sting; cook them into stew instead. Wolves hunt by smell at night and will not step into firelight. The axe (mouse click) swings where you look.
-- **Day and night** — a full day runs about two and a half minutes: gather in the light, fortify at dusk, endure the dark. One rain front rolls in most days and halves a campfire's light.
+- **Gather** — hold E beside a pine, a flint rock, an emberberry bush or a chanterelle patch; a ring fills, the node yields, and a floater names what you took. Nodes regrow.
+- **Build and cook** — press C for the crafting board: campfire, torch, palisade, snare trap, ember stew, roast meat, poultice. Every recipe spends one resource to answer one danger — wood answers the cold, stone answers teeth, a fire turns raw kills into real food.
+- **Fight** — the axe swings where the mouse points (click), and a landed hit knocks a beast back a step. Wolves drop meat; a snare holds the first hunter that steps in it; palisades must be chewed through before teeth reach you.
+- **Endure the weather** — most days bring one rain front, some of them storms: rain shrinks every fire's light, soaks your warmth away, and lightning splits the dusk. Fog lingers on the low ground after.
+- **Read the screen** — the HUD is painted in the vale's own bark and ember: four labelled meters, a five-slot pack with eat-keys, a day dial, and toasts that say what just happened. Night is a sheet of dark with holes cut where the light is.
 
 ## Approach
 
-The game is plain 2D canvas with no library and no network request: every sprite is drawn in code and every sound is synthesized with WebAudio. The source is split into one-job files — `config.js` holds the tuning, `world.js` the seeded vale, `creatures.js` the wolves and fireflies, `player.js` the keeper's body, `crafting.js` the recipes, `render.js` the painting and HUD, `shots.js` the deterministic screenshot scenes, `main.js` the loop and the clock. Screenshots are real renders of the game's own code, staged through `?shot=day|night|craft|storm`.
+Plain 2D canvas, no library, no network request: every sprite is drawn in code and every sound is synthesized with WebAudio. The source is split into one-job files — `config.js` the tuning, `random.js` the seeded dice, `input.js` the controls, `audio.js` the synthesized sound bank, `world.js` the vale and its buildings, `player.js` the keeper and the four needs, `creatures.js` the wolves, boars, wraiths and fireflies, `crafting.js` the recipes and the axe, `effects.js` the particles, floaters, rain and shake, `render.js` the painting and the darkness, `hud.js` the interface, `shots.js` the staged screenshot scenes, `main.js` the clock and the state machine. The screenshots are real renders of the game's own code, staged through `?shot=hearth|night|craft|storm`.
 
 ## Run it
 
 ```sh
 node serve.ts
-# open http://localhost:8080
+# open http://127.0.0.1:8000/game/
 ```
 
 ---
