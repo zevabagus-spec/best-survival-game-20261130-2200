@@ -1,77 +1,53 @@
-// The vale itself: seeded terrain, gatherable nodes, the ruined hearth the
-// player starts beside, and the pond. The world never changes shape mid-game —
-// only its nodes are harvested and regrow.
+// The vale itself: where the pines, flint, berries and mushrooms stand, the
+// pond in the south-east, the hearth clearing at the centre, and every thing
+// the keeper builds. The world owns placement and regrowth; it does not know
+// how anything is drawn or who is hungry.
 import { WORLD, NODES } from './config.js';
-import { mulberry32, intBetween, floatBetween } from './random.js';
+import { mulberry32, clamp, distance, randRange } from './random.js';
 
-export const NODE_TREE = 'tree';
-export const NODE_STONE = 'stone';
-export const NODE_BERRY = 'berry';
-export const NODE_MUSHROOM = 'mushroom';
+const NODE_KINDS = Object.keys(NODES);
 
 export class World {
   constructor(seed) {
     this.seed = seed;
-    this.rng = mulberry32(seed);
-    this.nodes = [];
-    this.tufts = [];
-    this.flowers = [];
-    this.pond = { x: WORLD.width * 0.78, y: WORLD.height * 0.72, rx: 190, ry: 120 };
-    // The ruined hearth: where the keeper wakes, and the first fire's home.
+    const rng = mulberry32(seed);
+    // The hearth clearing: a worn dirt circle near the centre where the game
+    // begins and the first campfire belongs.
     this.hearth = { x: WORLD.width / 2, y: WORLD.height / 2 };
+    this.pond = { x: WORLD.width * 0.78, y: WORLD.height * 0.74, rx: 210, ry: 130 };
+    this.nodes = [];
     this.buildings = [];
-    this.generate();
+    // A shade value per ground tile, fixed at birth, so the grass checker is
+    // the same on every visit and in every screenshot.
+    this.tileShade = [];
+    const cols = Math.ceil(WORLD.width / WORLD.tile);
+    const rows = Math.ceil(WORLD.height / WORLD.tile);
+    for (let i = 0; i < cols * rows; i += 1) this.tileShade.push(rng());
+    this.scatterNodes(rng);
   }
 
-  generate() {
-    const rng = this.rng;
-    const place = (kind) => {
-      for (let tries = 0; tries < 40; tries += 1) {
-        const x = floatBetween(rng, 90, WORLD.width - 90);
-        const y = floatBetween(rng, 90, WORLD.height - 90);
-        if (this.nearHearth(x, y, 190)) continue;
-        if (this.inPond(x, y, 60)) continue;
-        if (this.nodes.some((n) => Math.hypot(n.x - x, n.y - y) < 70)) continue;
-        return { x, y };
-      }
-      return { x: floatBetween(rng, 120, WORLD.width - 120), y: floatBetween(rng, 120, WORLD.height - 120) };
-    };
-    for (const kind of [NODE_TREE, NODE_STONE, NODE_BERRY, NODE_MUSHROOM]) {
+  scatterNodes(rng) {
+    for (const kind of NODE_KINDS) {
       const spec = NODES[kind];
-      for (let i = 0; i < spec.count; i += 1) {
-        const at = place(kind);
+      let placed = 0;
+      let guard = 0;
+      while (placed < spec.count && guard < 900) {
+        guard += 1;
+        const x = randRange(rng, 70, WORLD.width - 70);
+        const y = randRange(rng, 70, WORLD.height - 70);
+        if (distance(x, y, this.hearth.x, this.hearth.y) < 150) continue; // keep the clearing clear
+        if (this.inPond(x, y, 30)) continue;
+        if (this.nodes.some((n) => distance(x, y, n.x, n.y) < 74)) continue;
         this.nodes.push({
-          kind,
-          x: at.x,
-          y: at.y,
-          hp: spec.hp,
-          maxHp: spec.hp,
+          kind, x, y,
+          hitsLeft: spec.hits,
           amount: spec.yield,
-          regrow: 0,
+          regrowTimer: 0,
           sway: rng() * Math.PI * 2,
-          size: floatBetween(rng, 0.85, 1.25),
         });
+        placed += 1;
       }
     }
-    for (let i = 0; i < 260; i += 1) {
-      this.tufts.push({
-        x: floatBetween(rng, 20, WORLD.width - 20),
-        y: floatBetween(rng, 20, WORLD.height - 20),
-        size: floatBetween(rng, 0.7, 1.4),
-        phase: rng() * Math.PI * 2,
-      });
-    }
-    for (let i = 0; i < 46; i += 1) {
-      this.flowers.push({
-        x: floatBetween(rng, 30, WORLD.width - 30),
-        y: floatBetween(rng, 30, WORLD.height - 30),
-        color: ['#e8e4c8', '#d98aa5', '#f2c14e'][intBetween(rng, 0, 2)],
-      });
-    }
-  }
-
-  nearHearth(x, y, radius) {
-    return Math.hypot(x - this.hearth.x, y - this.hearth.y) < radius;
   }
 
   inPond(x, y, pad = 0) {
@@ -80,44 +56,56 @@ export class World {
     return dx * dx + dy * dy < 1;
   }
 
-  /** The closest live node of any kind within `range` of a point. */
+  /** Movement collision for a circle: the pond's deep middle pushes you back to its rim. */
+  collide(x, y, radius) {
+    const nx = clamp(x, radius, WORLD.width - radius);
+    const ny = clamp(y, radius, WORLD.height - radius);
+    if (!this.inPond(nx, ny, -radius * 0.4)) return { x: nx, y: ny };
+    // Scale the point out of the deep water along its own line from the
+    // pond's centre, until it sits on the wadeable rim.
+    const dx = nx - this.pond.x;
+    const dy = ny - this.pond.y;
+    const ex = dx / (this.pond.rx - radius * 0.4);
+    const ey = dy / (this.pond.ry - radius * 0.4);
+    const len = Math.hypot(ex, ey) || 1;
+    return {
+      x: this.pond.x + (ex / len) * (this.pond.rx - radius * 0.4),
+      y: this.pond.y + (ey / len) * (this.pond.ry - radius * 0.4),
+    };
+  }
+
+  /** The nearest gatherable node within range of a point, or null. */
   nearestNode(x, y, range) {
     let best = null;
     let bestDist = range;
     for (const node of this.nodes) {
-      if (node.hp <= 0) continue;
-      const d = Math.hypot(node.x - x, node.y - y);
-      if (d < bestDist) {
-        bestDist = d;
-        best = node;
-      }
+      if (node.amount <= 0) continue;
+      const d = distance(x, y, node.x, node.y);
+      if (d < bestDist) { best = node; bestDist = d; }
     }
     return best;
   }
 
-  /** Harvest one hit from a node; returns the resource gained, or null. */
-  harvest(node) {
-    if (node.hp <= 0) return null;
-    node.hp -= 1;
-    if (node.hp > 0) return null;
-    const spec = NODES[node.kind];
-    node.regrow = spec.regrowSeconds;
-    return { resource: spec.resource, amount: node.amount };
+  /** Take one hit's worth from a node. Returns the resource gained, or null. */
+  strikeNode(node) {
+    if (!node || node.amount <= 0) return null;
+    node.hitsLeft -= 1;
+    if (node.hitsLeft > 0) return null;
+    node.amount -= 1;
+    node.hitsLeft = NODES[node.kind].hits;
+    if (node.amount <= 0) node.regrowTimer = NODES[node.kind].regrowSeconds;
+    return NODES[node.kind].resource;
   }
 
-  /** Regrow harvested nodes over time. */
-  update(dt) {
-    for (const node of this.nodes) {
-      if (node.hp <= 0 && node.regrow > 0) {
-        node.regrow -= dt;
-        if (node.regrow <= 0) node.hp = node.maxHp;
-      }
-    }
-  }
-
-  /** A building (campfire, torch, palisade) placed by the player. */
   addBuilding(kind, x, y) {
-    const building = { kind, x, y, hp: kind === 'palisade' ? 60 : Infinity, lit: true, flicker: Math.random() * 10 };
+    const building = {
+      kind, x, y,
+      hp: kind === 'palisade' ? 60 : kind === 'snare' ? 1 : 9999,
+      lit: kind === 'campfire',
+      caught: null,      // snare: the creature it holds
+      catchTimer: 0,
+      flicker: Math.random() * Math.PI * 2,
+    };
     this.buildings.push(building);
     return building;
   }
@@ -126,10 +114,48 @@ export class World {
     return this.buildings.filter((b) => b.kind === kind);
   }
 
-  /** Is the point inside any campfire's warm glow? */
+  /** Is a point inside any campfire's warming glow? */
   nearFire(x, y, radius) {
-    return this.buildings.some(
-      (b) => b.kind === 'campfire' && Math.hypot(b.x - x, b.y - y) < radius,
-    );
+    return this.buildings.some((b) => b.kind === 'campfire' && b.lit && distance(x, y, b.x, b.y) < radius);
+  }
+
+  /** The strongest firelight level at a point: 1 at a fire's heart, 0 beyond. */
+  fireGlowAt(x, y, rainFactor) {
+    let glow = 0;
+    for (const b of this.buildings) {
+      if (b.kind !== 'campfire' || !b.lit) continue;
+      const reach = 300 * rainFactor;
+      const d = distance(x, y, b.x, b.y);
+      if (d < reach) glow = Math.max(glow, 1 - d / reach);
+    }
+    return glow;
+  }
+
+  update(dt, effects) {
+    for (const node of this.nodes) {
+      if (node.amount <= 0) {
+        node.regrowTimer -= dt;
+        if (node.regrowTimer <= 0) {
+          node.amount = NODES[node.kind].yield;
+          node.hitsLeft = NODES[node.kind].hits;
+        }
+      }
+    }
+    // Snares hold their catch and wear it down; a spent snare is gone.
+    for (const b of this.buildings) {
+      if (b.kind === 'campfire') b.flicker += dt * 9;
+      if (b.kind === 'snare' && b.caught) {
+        b.catchTimer -= dt;
+        if (effects && Math.random() < dt * 6) {
+          effects.spark(b.caught.x, b.caught.y - 10, '#c9b458');
+        }
+        if (b.catchTimer <= 0) {
+          b.caught.held = false;
+          b.caught = null;
+          b.spent = true;
+        }
+      }
+    }
+    this.buildings = this.buildings.filter((b) => !b.spent && b.hp > 0);
   }
 }

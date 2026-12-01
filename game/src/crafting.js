@@ -1,91 +1,105 @@
-// Crafting and building: recipes, costs, and what each craft does to the
-// world. Every recipe spends one resource to answer a danger.
-import { RECIPES, PLAYER } from './config.js';
+// Crafting, cooking and the axe: turning the pack into answers. Every recipe
+// in config.js is resolved here — its cost checked and paid, its building
+// placed in the world in front of the keeper, or its meal eaten on the spot.
+import { RECIPES, KEEPER, CREATURES } from './config.js';
+import { clamp, distance } from './random.js';
 
-export const CRAFT_KEYS = Object.keys(RECIPES);
+export const RECIPE_IDS = Object.keys(RECIPES);
 
-/** Can the player afford this recipe with the inventory given? */
 export function canAfford(recipeId, inventory) {
   const recipe = RECIPES[recipeId];
   if (!recipe) return false;
-  return Object.entries(recipe.cost).every(([resource, amount]) => (inventory[resource] ?? 0) >= amount);
+  return Object.entries(recipe.cost).every(([res, amt]) => (inventory[res] ?? 0) >= amt);
 }
 
-/** Take the cost out of the inventory. Call only after canAfford. */
-export function payCost(recipeId, inventory) {
+/** A short "2 more wood" style list of what a recipe still needs. */
+export function missingList(recipeId, inventory) {
   const recipe = RECIPES[recipeId];
-  for (const [resource, amount] of Object.entries(recipe.cost)) {
-    inventory[resource] -= amount;
+  if (!recipe) return '';
+  return Object.entries(recipe.cost)
+    .filter(([res, amt]) => (inventory[res] ?? 0) < amt)
+    .map(([res, amt]) => `${amt - (inventory[res] ?? 0)} more ${res}`)
+    .join(', ');
+}
+
+function payCost(recipeId, inventory) {
+  for (const [res, amt] of Object.entries(RECIPES[recipeId].cost)) {
+    inventory[res] -= amt;
   }
 }
 
 /**
- * Craft a recipe. Buildings go into the world in front of the player; stew is
- * eaten at once (it must be cooked, so it only works beside a fire).
- * Returns { ok, message }.
+ * Craft a recipe against the live game. Returns { ok, message, built } —
+ * built is true when something new stands in the world because of it.
  */
 export function craft(recipeId, game) {
   const recipe = RECIPES[recipeId];
+  const keeper = game.player;
   if (!recipe) return { ok: false, message: 'No such craft.' };
-  if (!canAfford(recipeId, game.player.inventory)) {
-    const missing = Object.entries(recipe.cost)
-      .filter(([resource, amount]) => (game.player.inventory[resource] ?? 0) < amount)
-      .map(([resource, amount]) => `${amount - (game.player.inventory[resource] ?? 0)} more ${resource}`)
-      .join(', ');
-    return { ok: false, message: `Need ${missing}.` };
+  if (!canAfford(recipeId, keeper.inventory)) {
+    return { ok: false, message: `Need ${missingList(recipeId, keeper.inventory)}.` };
   }
-  if (recipeId === 'stew') {
-    if (!game.world.nearFire(game.player.x, game.player.y, 220)) {
-      return { ok: false, message: 'Stew must be cooked beside a campfire.' };
+  if (recipe.needsFire && !game.world.nearFire(keeper.x, keeper.y, KEEPER.warmthRadius + 45)) {
+    return { ok: false, message: `${recipe.name} must be cooked beside a campfire.` };
+  }
+  payCost(recipeId, keeper.inventory);
+  switch (recipeId) {
+    case 'torch':
+      keeper.torch = true;
+      return { ok: true, built: false, message: 'Torch lit. The dark steps back wherever you walk.' };
+    case 'stew':
+      keeper.hunger = clamp(keeper.hunger + 46, 0, KEEPER.maxHunger);
+      keeper.health = clamp(keeper.health + 16, 0, KEEPER.maxHealth);
+      return { ok: true, built: false, message: 'Ember stew: warm, sweet, mending.' };
+    case 'roast':
+      keeper.hunger = clamp(keeper.hunger + 62, 0, KEEPER.maxHunger);
+      keeper.health = clamp(keeper.health + 8, 0, KEEPER.maxHealth);
+      return { ok: true, built: false, message: 'Roast meat: smoke, fat and strength.' };
+    case 'bandage':
+      keeper.health = clamp(keeper.health + 26, 0, KEEPER.maxHealth);
+      return { ok: true, built: false, message: 'Poultice pressed on. The bleeding slows.' };
+    default: {
+      const x = keeper.x + Math.cos(keeper.facing) * 58;
+      const y = keeper.y + Math.sin(keeper.facing) * 58;
+      const spot = game.world.collide(x, y, 20);
+      game.world.addBuilding(recipe.build, spot.x, spot.y);
+      if (recipe.build === 'campfire') {
+        return { ok: true, built: true, message: 'Campfire built. Light, warmth — and teeth kept at bay.' };
+      }
+      return { ok: true, built: true, message: `${recipe.name} raised.` };
     }
-    payCost(recipeId, game.player.inventory);
-    game.player.hunger = Math.min(100, game.player.hunger + 45);
-    game.player.health = Math.min(100, game.player.health + 18);
-    return { ok: true, message: 'Berry stew: warm, sweet, mending.' };
   }
-  if (recipeId === 'torch') {
-    payCost(recipeId, game.player.inventory);
-    game.player.torch = true;
-    return { ok: true, message: 'Torch lit. The dark steps back a little.' };
-  }
-  payCost(recipeId, game.player.inventory);
-  const angle = game.player.facing;
-  const x = game.player.x + Math.cos(angle) * 56;
-  const y = game.player.y + Math.sin(angle) * 56;
-  const building = game.world.addBuilding(recipe.build, x, y);
-  if (recipe.build === 'campfire') {
-    game.player.warmth = 1;
-    return { ok: true, message: 'Campfire built. Light, warmth, and wolves kept at bay.' };
-  }
-  return { ok: true, message: `${recipe.name} raised.` };
 }
 
-/** Eating straight from the pack: berries fill, raw mushrooms bite back. */
-export function eatFromPack(resource, player) {
-  if ((player.inventory[resource] ?? 0) <= 0) return { ok: false, message: `No ${resource} to eat.` };
-  player.inventory[resource] -= 1;
-  if (resource === 'berry') {
-    player.hunger = Math.min(100, player.hunger + 14);
-    return { ok: true, message: 'Emberberry: sweet and warming.' };
-  }
-  if (resource === 'mushroom') {
-    player.hunger = Math.min(100, player.hunger + 8);
-    player.health = Math.max(1, player.health - 6);
-    return { ok: true, message: 'Raw mushroom: filling, but it stings. Cook it in stew instead.' };
-  }
-  return { ok: false, message: `You cannot eat ${resource}.` };
-}
-
-/** The player's attack: a short axe swing toward the mouse. */
-export function attack(player, wolves, sounds) {
-  if (player.attackCooldown > 0) return 0;
-  player.attackCooldown = PLAYER.attackCooldown;
-  player.swingTimer = 0.18;
-  sounds.swing();
-  const kills = wolves.swing(player.x, player.y, player.facing, PLAYER.attackRange, PLAYER.attackDamage);
-  if (kills > 0) sounds.wolfDie();
-  else if (wolves.wolves.some((w) => !w.dead && Math.hypot(w.x - player.x, w.y - player.y) < PLAYER.attackRange + 30)) {
-    sounds.hit();
+/**
+ * Swing the axe at whatever stands in the arc ahead of the keeper: creatures
+ * take damage and drop meat, and a struck tree shakes (gathering is the E key,
+ * but a swing still reads as contact). Returns the list of kills.
+ */
+export function attack(keeper, pack, sounds, effects) {
+  if (!keeper.trySwing(sounds)) return [];
+  const kills = [];
+  for (const c of pack.creatures) {
+    if (c.dead) continue;
+    const d = distance(keeper.x, keeper.y, c.x, c.y);
+    if (d > KEEPER.attackRange + CREATURES[c.kind].radius) continue;
+    const angle = Math.atan2(c.y - keeper.y, c.x - keeper.x);
+    let diff = Math.abs(angle - keeper.facing);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff > KEEPER.attackArc / 2) continue;
+    const died = pack.strike(c, KEEPER.attackDamage, keeper.x, keeper.y);
+    sounds.hitFlesh();
+    effects.burst(c.x, c.y, c.kind === 'wraith' ? '#bfe8ff' : '#d6536f', 7);
+    effects.floater(c.x, c.y - 24, `-${KEEPER.attackDamage}`, '#ffb3a0');
+    if (died) {
+      kills.push(c);
+      const meat = CREATURES[c.kind].meat;
+      if (meat > 0) {
+        keeper.inventory.meat = (keeper.inventory.meat ?? 0) + meat;
+        effects.floater(c.x, c.y - 40, `+${meat} meat`, '#ffe9a8');
+      }
+      effects.burst(c.x, c.y, '#e8e0cc', 14);
+    }
   }
   return kills;
 }
